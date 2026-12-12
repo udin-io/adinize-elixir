@@ -12,24 +12,31 @@ defmodule Adinize.Error do
   | `MISSING_SECRET_KEY` | no `:secret_key` in the options or `config :adinize`; nothing was sent |
   | `INVALID_OPTION` | an option or field has the wrong name or type; nothing was sent |
   | `TOO_MANY_EVENTS` | `track_many/2` got more than 100 events; nothing was sent |
+  | `TOO_MANY_PEOPLE` | `Adinize.erase/2` got more than 100 people; nothing was sent |
   | `TIMEOUT` | no response within `:receive_timeout` |
   | `TRANSPORT_ERROR` | the connection failed, for example refused or DNS |
   | `HTTP_ERROR` | a status without the documented error body, such as a 502 page |
-  | `INVALID_RESPONSE` | a 200 whose body is not the documented results list |
+  | `INVALID_RESPONSE` | a 200 whose body is not the documented results list, or an erasure's 202 without a count |
+
+  `errors` is set when the server refuses an erasure with a 422, and `code`
+  is then `INVALID_REQUEST`, set by the SDK since that answer carries no
+  code of its own. Each entry names a field, such as `people[0].email_hash`, with its code and
+  message, and never echoes the value.
 
   `retry_after` is set on a 429: wait that many seconds, then send the same
   events again. The struct never holds the secret key, the request or the
   response.
   """
 
-  defexception [:status, :code, :message, :retry_after, :reason]
+  defexception [:status, :code, :message, :retry_after, :reason, errors: []]
 
   @type t :: %__MODULE__{
           status: pos_integer() | nil,
           code: String.t(),
           message: String.t(),
           retry_after: non_neg_integer() | nil,
-          reason: atom() | nil
+          reason: atom() | nil,
+          errors: [%{field: String.t() | nil, code: String.t() | nil, message: String.t() | nil}]
         }
 
   @impl true

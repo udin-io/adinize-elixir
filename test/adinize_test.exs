@@ -504,6 +504,48 @@ defmodule AdinizeTest do
               }} = track(event_id: "o1")
     end
 
+    test "accepted carries the server's warnings, each with its platform" do
+      warning = %{
+        "field" => "page_url",
+        "code" => "MISSING_FOR_PLATFORM",
+        "platform" => "meta",
+        "message" => "Meta needs the page URL"
+      }
+
+      respond(200, %{
+        "results" => [%{"event_id" => "o1", "status" => "accepted", "warnings" => [warning]}]
+      })
+
+      assert {:ok, %Adinize.Result{status: :accepted} = result} = track(event_id: "o1")
+
+      # Read at run time, so this file still compiles against a struct
+      # without the field.
+      assert Map.get(result, :warnings) == [
+               %{
+                 field: "page_url",
+                 code: "MISSING_FOR_PLATFORM",
+                 platform: "meta",
+                 message: "Meta needs the page URL"
+               }
+             ]
+    end
+
+    test "a rejected error names its platform, or nil when the server gives none" do
+      errors = [
+        %{"field" => "page_url", "code" => "MISSING_FOR_PLATFORM", "platform" => "tiktok"},
+        %{"field" => "event_time", "code" => "TOO_OLD", "platform" => 7}
+      ]
+
+      respond(200, %{
+        "results" => [%{"event_id" => "o1", "status" => "rejected", "errors" => errors}]
+      })
+
+      assert {:ok, %Adinize.Result{errors: [first, second]} = result} = track(event_id: "o1")
+      assert Map.get(first, :platform) == "tiktok"
+      assert Map.get(second, :platform) == nil
+      assert Map.get(result, :warnings) == []
+    end
+
     test "without a results list is INVALID_RESPONSE" do
       respond(200, %{"nope" => 1})
       assert {:error, %Adinize.Error{status: 200, code: "INVALID_RESPONSE"}} = track()
@@ -717,6 +759,16 @@ defmodule AdinizeTest do
     test "options that are not a keyword list" do
       assert {:error, %Adinize.Error{code: "INVALID_OPTION"}} = Adinize.track("x", [:a])
       assert {:error, %Adinize.Error{code: "INVALID_OPTION"}} = Adinize.track("x", "a")
+    end
+
+    test "a retry that is not true or false is INVALID_OPTION, never a raise" do
+      respond(200, Stub.accepted("o1"))
+
+      assert {:error, %Adinize.Error{code: "INVALID_OPTION", message: message}} =
+               track(retry: "yes")
+
+      assert message =~ "retry"
+      refute_received {:request, _, _}
     end
 
     test "an event name that is not a string" do

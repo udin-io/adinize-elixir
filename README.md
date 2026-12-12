@@ -10,7 +10,7 @@ Personal data leaves your server only as SHA-256 hashes.
 
 ```elixir
 def deps do
-  [{:adinize, "~> 0.3"}]
+  [{:adinize, "~> 0.4"}]
 end
 ```
 
@@ -44,7 +44,7 @@ Adinize.track("Purchase",
   both. A user name and password in the URL never go.
 - `event_id` defaults to a UUIDv4 and `event_time` to now. Send your order
   number as `event_id` so a retry never counts twice: the server answers
-  `:duplicate` for an `event_id` it already holds.
+  `:duplicate` for an `event_id` it already holds from a server event.
 - Phones become E.164 before hashing. A local number takes
   `default_country`'s code; one without a `+`, a `00` prefix or a default
   country is left out. Arabic-Indic digits work, and for EG, SA, AE, GB and
@@ -66,6 +66,9 @@ Adinize.track("Purchase",
   `meta` and `tiktok` are accepted; the server refuses a name over 50
   characters (Unicode code points).
 - `Adinize.track_many/2` sends up to 100 events in one request.
+- `result.warnings` lists each field a platform needs and the event lacks,
+  with the platform's name. The event is stored, and that platform is
+  likely to refuse it.
 
 ## Send an app event
 
@@ -145,8 +148,41 @@ Adinize.track("Purchase", event_id: "order_10482", data: [value: 129.5, currency
 ```
 
 Your pixel's page in adinize shows how to send an `event_id` from the
-browser. A retry from your server is safe for the same reason: adinize answers
-`:duplicate` for an `event_id` its pixel already holds.
+browser. When the browser event arrives first, your server event answers
+`:accepted` and its data takes the browser event's place, unless adinize
+already sent the browser event on. Pass the browser's `visitor_id` too:
+only then does adinize keep the browser event's cookies, IP, User-Agent and
+consent where your server event has none.
+
+A retry from your server is safe: adinize answers `:duplicate` for an
+`event_id` its pixel already holds from a server event.
+
+## Erase a person
+
+When a customer asks you to forget them, remove them from every audience
+of your pixel, on every platform:
+
+```elixir
+Adinize.erase([[email: "jane@example.com", phone: "0100 123 4567"]])
+#=> {:ok, 1}
+```
+
+- Each person takes `email`, `phone`, `email_hash`, `phone_hash` and
+  `phone_digits_hash`. The SDK hashes them as `track/2` does, so the hashes
+  match the events you sent. `phone:` sends both phone hashes.
+- One call takes 1 to 100 people. More than 100 is `TOO_MANY_PEOPLE`.
+  A blank email, a phone with no E.164 form, a field named twice, or
+  `email` beside `email_hash` is `INVALID_OPTION`, because sending the rest
+  would erase the person only in part. Either way nothing is sent.
+- adinize removes each person at the audiences' next update, within 15
+  minutes, and deletes its copy of their hashes. It answers the same
+  whether or not it knew the person, so sending again is safe. Stored
+  events stay until they expire after 90 days, and a later event adds the
+  person back.
+- Each person counts as one event against your pixel's rate limit. A 429
+  comes back with `retry_after`; pass `retry: true` to wait it out, as for
+  `track/2`.
+- A key of a paused or archived pixel still erases.
 
 ## Results and errors
 
@@ -155,11 +191,13 @@ Every call returns a value and never raises.
 | You get | When |
 |---|---|
 | `{:ok, %Adinize.Result{status: :accepted}}` | stored |
-| `{:ok, %Adinize.Result{status: :duplicate}}` | the pixel already held this `event_id` |
+| `{:ok, %Adinize.Result{status: :duplicate}}` | the pixel already held this `event_id` from a server event |
 | `{:ok, %Adinize.Result{status: :rejected, errors: [...]}}` | the server refused this event, with reasons |
 | `{:error, %Adinize.Error{status: 401, code: "INVALID_KEY"}}` | the key is missing, unknown or revoked |
 | `{:error, %Adinize.Error{status: 429, retry_after: 12}}` | wait 12 seconds, then send the same events again |
 | `{:error, %Adinize.Error{code: "INVALID_OPTION"}}` | a malformed option; nothing was sent |
+| `{:ok, 2}` from `erase/2` | the server took both people |
+| `{:error, %Adinize.Error{status: 422, code: "INVALID_REQUEST", errors: [...]}}` from `erase/2` | the server refused these fields; no value is echoed |
 
 `Adinize.Error` lists every code. `track/2` does not retry unless you pass
 `retry: true` (see below).
@@ -194,7 +232,8 @@ Adinize.track_async("Purchase",
 - `track/2` (sync) takes the same retry policy with `retry: true`
   (default `false`).
 - Telemetry: `[:adinize, :request, :start | :stop | :exception]` around
-  every send, `[:adinize, :event, :rejected]` for a rejected result, and
+  every event send, `[:adinize, :erasure, :start | :stop | :exception]`
+  around every `erase/2` request, with `person_count`, `[:adinize, :event, :rejected]` for a rejected result, and
   `[:adinize, :event, :dropped]` when an event is dropped (queue full,
   retries exhausted, a non-retryable error, or shutdown). Metadata never
   holds the secret key, a raw personal field or the request/response —

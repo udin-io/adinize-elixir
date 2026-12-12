@@ -46,6 +46,66 @@ defmodule Adinize.Event do
   @att_statuses ~w(AUTHORIZED DENIED NOT_DETERMINED RESTRICTED NOT_APPLICABLE)
   @app_keys [:os, :att_status] ++ @app_strings ++ @app_booleans
 
+  @person_keys ~w(email phone email_hash phone_hash phone_digits_hash)a
+
+  @doc false
+  # One person to erase: the hashing and refusals of `user:`, limited to the
+  # hashes the erasures endpoint takes. Unlike `user:`, a field that hashes
+  # to nothing, a field named twice, or a raw value beside its own hash is an
+  # error: dropping one would erase the person only in part, and say nothing.
+  @spec person(term(), String.t() | nil) :: {:ok, map()} | {:error, Error.t()}
+  def person(fields, default_country)
+      when is_list(fields) or (is_map(fields) and not is_struct(fields)) do
+    fields = Enum.to_list(fields)
+
+    with :ok <- known_keys(fields, @person_keys, "field"),
+         :ok <- each_field_once(fields),
+         :ok <- one_phone_source(fields),
+         :ok <- one_email_source(fields),
+         {:ok, hashes} <- person_hashes(fields, default_country) do
+      if hashes == %{},
+        do: invalid("has no email or phone to hash"),
+        else: {:ok, hashes}
+    end
+    |> case do
+      {:error, %Error{message: "user " <> message} = error} ->
+        {:error, %{error | message: message}}
+
+      result ->
+        result
+    end
+  end
+
+  def person(_fields, _default_country), do: invalid("must be a keyword list or map")
+
+  defp person_hashes(fields, default_country) do
+    Enum.reduce_while(fields, {:ok, %{}}, fn {key, value}, {:ok, acc} ->
+      case user_field(key, value, default_country) do
+        {:ok, empty} when value != nil and empty in [nil, []] ->
+          {:halt, invalid(nothing_to_hash(key))}
+
+        result ->
+          put_user_field(acc, result)
+      end
+    end)
+  end
+
+  defp nothing_to_hash(:phone), do: "phone has no E.164 form; pass default_country or a + number"
+  defp nothing_to_hash(key), do: "#{key} is blank"
+
+  defp each_field_once(fields) do
+    keys = for {key, value} <- fields, value != nil, do: key
+    if keys == Enum.uniq(keys), do: :ok, else: invalid("names a field more than once")
+  end
+
+  defp one_email_source(fields) do
+    present = for {key, value} <- fields, value != nil, do: key
+
+    if :email in present and :email_hash in present,
+      do: invalid("email cannot be sent with email_hash; pass one"),
+      else: :ok
+  end
+
   @spec build(term(), term(), String.t() | nil) :: {:ok, map()} | {:error, Error.t()}
   def build(name, opts, default_country) when is_binary(name) and name != "" do
     with :ok <- known_keys(opts, @event_keys, "event option"),

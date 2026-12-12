@@ -19,14 +19,15 @@ defmodule Adinize.ContractTest do
   setup_all do
     schemas = YamlElixir.read_from_file!(@spec_path)["components"]["schemas"]
 
-    # ex_json_schema reads draft 7, where refs point at #/definitions.
-    root =
-      schemas["EventBatch"]
-      |> Map.put("definitions", schemas)
-      |> rewrite_refs()
-      |> ExJsonSchema.Schema.resolve()
+    %{root: resolve(schemas, "EventBatch"), erasure_root: resolve(schemas, "ErasureRequest")}
+  end
 
-    %{root: root}
+  # ex_json_schema reads draft 7, where refs point at #/definitions.
+  defp resolve(schemas, name) do
+    schemas[name]
+    |> Map.put("definitions", schemas)
+    |> rewrite_refs()
+    |> ExJsonSchema.Schema.resolve()
   end
 
   defp rewrite_refs(%{"$ref" => "#/components/schemas/" <> name} = map),
@@ -181,5 +182,50 @@ defmodule Adinize.ContractTest do
     }
 
     assert {:error, _} = ExJsonSchema.Validator.validate(root, bad)
+  end
+
+  describe "erasures" do
+    defp erasure_sent(people, opts \\ []) do
+      Stub.respond(__MODULE__, 202, %{"accepted" => length(people)})
+      {:ok, _} = Adinize.erase(people, opts ++ Stub.opts(__MODULE__))
+      assert_received {:request, _conn, raw}
+      Jason.decode!(raw)
+    end
+
+    test "a body with every kind of person validates", %{erasure_root: root} do
+      json =
+        erasure_sent(
+          [
+            [email: "a@b.co", phone: "0100 123 4567"],
+            [email_hash: String.duplicate("a", 64), phone_hash: String.duplicate("b", 64)],
+            [phone_digits_hash: String.duplicate("c", 64)]
+          ],
+          default_country: "EG"
+        )
+
+      assert hd(json["people"]) |> Map.keys() |> Enum.sort() ==
+               ~w(email_hash phone_digits_hash phone_hash)
+
+      assert ExJsonSchema.Validator.validate(root, json) == :ok
+    end
+
+    test "the schema refuses a person with another field, so the check has teeth",
+         %{erasure_root: root} do
+      json = erasure_sent([[email: "a@b.co"]])
+      bad = put_in(json, ["people", Access.at(0), "first_name_hash"], String.duplicate("a", 64))
+      assert {:error, _} = ExJsonSchema.Validator.validate(root, bad)
+    end
+
+    test "the schema refuses 101 people, the limit the SDK applies", %{erasure_root: root} do
+      person = %{"email_hash" => String.duplicate("a", 64)}
+
+      assert ExJsonSchema.Validator.validate(root, %{"people" => List.duplicate(person, 100)}) ==
+               :ok
+
+      assert {:error, _} =
+               ExJsonSchema.Validator.validate(root, %{"people" => List.duplicate(person, 101)})
+
+      assert {:error, _} = ExJsonSchema.Validator.validate(root, %{"people" => []})
+    end
   end
 end

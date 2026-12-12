@@ -21,6 +21,7 @@ defmodule Adinize do
 
   @max_batch 100
   @batch_keys [:default_country | Client.client_keys()]
+  @erase_keys [:retry | @batch_keys]
 
   @doc """
   Same as `track/2`, plus `retry: true` (default `false`): on a 429 it
@@ -34,9 +35,10 @@ defmodule Adinize do
 
   def track(event_name, opts) when is_list(opts) do
     if Keyword.keyword?(opts) do
-      {retry?, opts} = Keyword.pop(opts, :retry, false)
-      {batch_opts, event_opts} = Keyword.split(opts, @batch_keys)
-      dispatch_track(retry?, event_name, event_opts, batch_opts)
+      with {:ok, retry?} <- retry_option(opts) do
+        {batch_opts, event_opts} = opts |> Keyword.delete(:retry) |> Keyword.split(@batch_keys)
+        dispatch_track(retry?, event_name, event_opts, batch_opts)
+      end
     else
       invalid("options must be a keyword list")
     end
@@ -124,8 +126,8 @@ defmodule Adinize do
   def track_many(_events, _opts),
     do: invalid("events must be a non-empty list, and options a keyword list")
 
-  defp proper_list(events) do
-    if List.improper?(events), do: invalid("events must be a proper list"), else: :ok
+  defp proper_list(list, name \\ "events") do
+    if List.improper?(list), do: invalid("#{name} must be a proper list"), else: :ok
   end
 
   defp batch_keys_only(opts) do
@@ -175,6 +177,84 @@ defmodule Adinize do
   end
 
   defp parse_results(_results, _count, _names), do: invalid_response()
+
+  @doc """
+  Removes 1 to 100 people from every audience of the key's pixel, on every
+  platform, and deletes adinize's copy of their hashes. Returns
+  `{:ok, accepted}`, the number of people the server took.
+
+      Adinize.erase([[email: "jane@example.com", phone: "0100 123 4567"]])
+      #=> {:ok, 1}
+
+  Each person is a keyword list or map of `email`, `phone`, `email_hash`,
+  `phone_hash` and `phone_digits_hash`, hashed exactly as `track/2` hashes
+  them, so a person matches the events you sent. `phone:` sends both phone
+  hashes. Any of these refuses the whole call before a request: more than
+  100 people, a field that hashes to nothing (a blank email, a phone with
+  no E.164 form), a field named twice, or `email` beside `email_hash`. Each
+  would otherwise erase the person only in part.
+
+  The server takes every person in a 202, so `accepted` should equal the
+  number of people you sent.
+
+  `opts` takes the batch options (`:secret_key`, `:base_url`,
+  `:receive_timeout`, `:req_options`, `:default_country`) and `retry: true`
+  (default `false`), the same retry policy as `track/2`. The server answers
+  the same whether or not it knew the person, so sending again is safe.
+  """
+  @spec erase([keyword() | map()], keyword()) :: {:ok, non_neg_integer()} | {:error, Error.t()}
+  def erase(people, opts \\ [])
+
+  def erase(people, _opts) when is_list(people) and length(people) > @max_batch,
+    do:
+      {:error,
+       %Error{code: "TOO_MANY_PEOPLE", message: "send at most #{@max_batch} people a request"}}
+
+  def erase([_ | _] = people, opts) when is_list(opts) do
+    with :ok <- proper_list(people, "people"),
+         :ok <- erase_keys_only(opts),
+         {:ok, retry?} <- retry_option(opts),
+         {:ok, country} <- default_country(Keyword.get(opts, :default_country)),
+         {:ok, bodies} <- build_people(people, country) do
+      client_opts = Keyword.drop(opts, [:retry, :default_country])
+      send = fn -> Client.post_erasures(bodies, client_opts) end
+      if retry?, do: Retry.run(send), else: send.()
+    end
+  end
+
+  def erase(_people, _opts),
+    do: invalid("people must be a non-empty list, and options a keyword list")
+
+  defp erase_keys_only(opts) do
+    if Keyword.keyword?(opts) and Keyword.keys(opts) -- @erase_keys == [],
+      do: :ok,
+      else: invalid("erase options take only #{inspect(@erase_keys)}")
+  end
+
+  defp retry_option(opts) do
+    case Keyword.get(opts, :retry, false) do
+      retry? when is_boolean(retry?) -> {:ok, retry?}
+      _other -> invalid("retry must be true or false")
+    end
+  end
+
+  defp build_people(people, country) do
+    people
+    |> Enum.with_index()
+    |> Enum.reduce_while({:ok, []}, fn {person, i}, {:ok, acc} ->
+      case Event.person(person, country) do
+        {:ok, body} ->
+          {:cont, {:ok, [body | acc]}}
+
+        {:error, %Error{} = error} ->
+          {:halt, {:error, %{error | message: "people[#{i}]: #{error.message}"}}}
+      end
+    end)
+    |> case do
+      {:ok, bodies} -> {:ok, Enum.reverse(bodies)}
+      error -> error
+    end
+  end
 
   @doc false
   # Shared with Adinize.Batcher.Queue, which resolves the same option once
