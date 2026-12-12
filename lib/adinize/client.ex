@@ -19,6 +19,13 @@ defmodule Adinize.Client do
     )
   end
 
+  @spec post_erasures([map()], keyword()) :: {:ok, non_neg_integer()} | {:error, Error.t()}
+  def post_erasures(people, opts) do
+    post("/api/server/v1/erasures", %{"people" => people}, opts, &erasures_answer/1,
+      span: {[:adinize, :erasure], %{person_count: length(people)}}
+    )
+  end
+
   # Every endpoint goes through here, so each sends the key only in the
   # auth header, to the checked base_url, with redirects off.
   defp post(path, body, opts, answer, span: {prefix, metadata}) do
@@ -156,6 +163,35 @@ defmodule Adinize.Client do
     do: error(200, "INVALID_RESPONSE", "the 200 response carried no results list")
 
   defp events_answer(%Req.Response{}), do: :refused
+
+  defp erasures_answer(%Req.Response{status: 202, body: %{"accepted" => count}})
+       when is_integer(count) and count >= 0,
+       do: {:ok, count}
+
+  defp erasures_answer(%Req.Response{status: 202}),
+    do: error(202, "INVALID_RESPONSE", "the 202 response carried no accepted count")
+
+  # The server names each refused field and echoes no value.
+  defp erasures_answer(%Req.Response{status: 422, body: %{"errors" => errors}})
+       when is_list(errors) do
+    {:error,
+     %Error{
+       status: 422,
+       code: "INVALID_REQUEST",
+       message: "the server refused #{length(errors)} field(s); see errors",
+       errors: Enum.map(errors, &field_error/1)
+     }}
+  end
+
+  defp erasures_answer(%Req.Response{}), do: :refused
+
+  defp field_error(%{} = e),
+    do: %{field: string(e["field"]), code: string(e["code"]), message: string(e["message"])}
+
+  defp field_error(_e), do: %{field: nil, code: nil, message: nil}
+
+  defp string(value) when is_binary(value), do: value
+  defp string(_value), do: nil
 
   defp refused(%Req.Response{status: status} = response) do
     case response.body do
