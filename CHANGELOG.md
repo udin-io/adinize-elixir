@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.4.0 (2026-12-12)
+
+- `Adinize.erase/2` removes 1 to 100 people from every audience of the
+  key's pixel, on every platform. Each person takes `email`, `phone` or
+  their pre-hashed keys, hashed as `track/2` hashes them. More than 100
+  people is `TOO_MANY_PEOPLE`. A field that hashes to nothing, a field named
+  twice, or `email` beside `email_hash` is `INVALID_OPTION`, before any
+  request. It takes `retry: true`, and emits
+  `[:adinize, :erasure, :start | :stop | :exception]` with `person_count`.
+- `Adinize.Error` gains `errors`: the server's field errors when it refuses
+  an erasure with a 422, which comes back as `INVALID_REQUEST`.
+- `Adinize.Result` gains `warnings`: each field a platform needs and a
+  stored event lacks. Each error and warning now names its `platform`.
+- An `event_id` the pixel holds from the browser pixel now answers
+  `:accepted`, and the server event's data takes its place. Only one held
+  from a server event answers `:duplicate`.
+- `track/2` with a `retry:` other than `true` or `false` is
+  `INVALID_OPTION`. It used to raise.
+- `spec/server-events-v1.yaml` matches the server's contract, which now
+  documents erasures, warnings, `MISSING_FOR_PLATFORM` and app events for
+  Google Ads and TikTok.
+
 ## 0.3.0 (2026-11-02)
 
 - `Adinize.track/2` takes `app:`, for an event that happens in a mobile app.
