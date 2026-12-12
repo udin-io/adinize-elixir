@@ -1,7 +1,7 @@
 defmodule Adinize.Client do
   @moduledoc false
-  # One POST to /api/server/v1/events. Every outcome becomes a value:
-  # `{:ok, [result_json]}` or `{:error, %Adinize.Error{}}`. Nothing here
+  # One POST to the server events API. Every outcome becomes a value:
+  # `{:ok, answer}` or `{:error, %Adinize.Error{}}`. Nothing here
   # logs or stores the secret key.
 
   alias Adinize.Error
@@ -14,18 +14,26 @@ defmodule Adinize.Client do
 
   @spec post_events([map()], keyword()) :: {:ok, [map()]} | {:error, Error.t()}
   def post_events(events, opts) do
+    post("/api/server/v1/events", %{"events" => events}, opts, &events_answer/1,
+      span: {[:adinize, :request], %{event_count: length(events)}}
+    )
+  end
+
+  # Every endpoint goes through here, so each sends the key only in the
+  # auth header, to the checked base_url, with redirects off.
+  defp post(path, body, opts, answer, span: {prefix, metadata}) do
     with {:ok, req_options} <- req_options(opts),
          {:ok, key} <- secret_key(opts),
          {:ok, base_url} <- base_url(opts),
          {:ok, timeout} <- receive_timeout(opts),
-         {:ok, body} <- encode(%{"events" => events}) do
+         {:ok, body} <- encode(body) do
       # Our options win, so req_options cannot move the key to another
       # host, drop the auth header or turn redirects back on.
       request_options =
         Keyword.merge(req_options,
           method: :post,
           base_url: base_url,
-          url: "/api/server/v1/events",
+          url: path,
           body: body,
           headers: [
             {"content-type", "application/json"},
@@ -38,22 +46,22 @@ defmodule Adinize.Client do
           decode_body: false
         )
 
-      span(length(events), fn -> request(request_options) |> handle() end)
+      span(prefix, metadata, fn -> request(request_options) |> handle(answer) end)
     end
   end
 
-  # Every send goes through here, so this is the one place that emits
-  # [:adinize, :request, :start | :stop | :exception] — for track/2,
-  # track_many/2, track_async/2's flush and the retry policy alike.
+  # Every event send goes through post_events, so this is the one place
+  # that emits [:adinize, :request, :start | :stop | :exception] — for
+  # track/2, track_many/2, track_async/2's flush and the retry policy alike.
   # Metadata never holds the secret key, the request body or the response.
-  defp span(event_count, fun) do
-    :telemetry.span([:adinize, :request], %{event_count: event_count}, fn ->
+  defp span(prefix, metadata, fun) do
+    :telemetry.span(prefix, metadata, fn ->
       case fun.() do
         {:ok, _results} = ok ->
-          {ok, %{event_count: event_count, status: :ok}}
+          {ok, Map.put(metadata, :status, :ok)}
 
         {:error, error} = err ->
-          {err, %{event_count: event_count, status: :error, error_code: error.code}}
+          {err, Map.merge(metadata, %{status: :error, error_code: error.code})}
       end
     end)
   end
@@ -129,14 +137,27 @@ defmodule Adinize.Client do
     end
   end
 
-  defp handle({:ok, %Req.Response{status: 200, body: %{"results" => results}}})
+  # `answer` reads the endpoint's documented success; anything it does not
+  # claim falls through to the shared error body.
+  defp handle({:ok, %Req.Response{} = response}, answer) do
+    case answer.(response) do
+      :refused -> refused(response)
+      result -> result
+    end
+  end
+
+  defp handle(error, _answer), do: handle(error)
+
+  defp events_answer(%Req.Response{status: 200, body: %{"results" => results}})
        when is_list(results),
        do: {:ok, results}
 
-  defp handle({:ok, %Req.Response{status: 200}}),
+  defp events_answer(%Req.Response{status: 200}),
     do: error(200, "INVALID_RESPONSE", "the 200 response carried no results list")
 
-  defp handle({:ok, %Req.Response{status: status} = response}) do
+  defp events_answer(%Req.Response{}), do: :refused
+
+  defp refused(%Req.Response{status: status} = response) do
     case response.body do
       %{"error" => %{"code" => code} = err} when is_binary(code) and status != 200 ->
         {:error,
