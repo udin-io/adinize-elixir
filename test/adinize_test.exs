@@ -719,6 +719,16 @@ defmodule AdinizeTest do
       assert {:error, %Adinize.Error{code: "INVALID_OPTION"}} = Adinize.track("x", "a")
     end
 
+    test "a retry that is not true or false is INVALID_OPTION, never a raise" do
+      respond(200, Stub.accepted("o1"))
+
+      assert {:error, %Adinize.Error{code: "INVALID_OPTION", message: message}} =
+               track(retry: "yes")
+
+      assert message =~ "retry"
+      refute_received {:request, _, _}
+    end
+
     test "an event name that is not a string" do
       assert {:error, %Adinize.Error{code: "INVALID_OPTION"}} =
                Adinize.track(:purchase, Stub.opts(__MODULE__))

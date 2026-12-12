@@ -35,9 +35,10 @@ defmodule Adinize do
 
   def track(event_name, opts) when is_list(opts) do
     if Keyword.keyword?(opts) do
-      {retry?, opts} = Keyword.pop(opts, :retry, false)
-      {batch_opts, event_opts} = Keyword.split(opts, @batch_keys)
-      dispatch_track(retry?, event_name, event_opts, batch_opts)
+      with {:ok, retry?} <- retry_option(opts) do
+        {batch_opts, event_opts} = opts |> Keyword.delete(:retry) |> Keyword.split(@batch_keys)
+        dispatch_track(retry?, event_name, event_opts, batch_opts)
+      end
     else
       invalid("options must be a keyword list")
     end
