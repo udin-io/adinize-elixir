@@ -31,6 +31,11 @@ defmodule Adinize.Batcher.TelemetrySecurityTest do
     refute inspect(metadata) =~ "someone@example.com"
     assert map_size(metadata) == 3
     assert Map.keys(metadata) |> Enum.sort() == [:event_id, :event_name, :reason]
+
+    # Sends the event still held, so stopping logs no "shutdown dropped"
+    # warning: another test's capture_log would pick it up.
+    Stub.respond(name, 200, Stub.accepted("keep"))
+    stop_supervised!(name)
   end
 
   test "a dropped app event's telemetry never carries its device ids or app fields" do
@@ -63,5 +68,10 @@ defmodule Adinize.Batcher.TelemetrySecurityTest do
 
     for secret <- ["6D92078A-DEVICE", "inst_secret", "0AAA-click", "17.4"],
         do: refute(inspect(metadata) =~ secret)
+
+    # Sends the event still held, so stopping logs no "shutdown dropped"
+    # warning: another test's capture_log would pick it up.
+    Stub.respond(name, 200, Stub.accepted("keep"))
+    stop_supervised!(name)
   end
 end
