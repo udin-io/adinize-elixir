@@ -242,7 +242,10 @@ Adinize.track_async("Purchase",
 ## The secret key
 
 The SDK never logs the key and never puts it in an error or in its own
-telemetry. Finch's telemetry events carry the request headers, key
+telemetry. The batcher keeps the key, `base_url` and `req_options` where
+printing its state or a crash report does not show them. Req starts its own
+pool for `connect_options`, and that pool keeps them readable, a proxy
+password included. Finch's telemetry events carry the request headers, key
 included: if your app logs Finch telemetry metadata, filter the
 `authorization` header first.
 

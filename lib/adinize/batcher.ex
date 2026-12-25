@@ -20,13 +20,18 @@ defmodule Adinize.Batcher do
   use Supervisor
 
   alias Adinize.Batcher.Queue
+  alias Adinize.Secret
 
   def start_link(opts \\ []) do
+    opts = Secret.hide_opts(opts)
     name = Keyword.get(opts, :name, __MODULE__)
     Supervisor.start_link(__MODULE__, opts, name: supervisor_name(name))
   end
 
   def child_spec(opts) do
+    # The host's supervisor keeps these as start arguments and prints them
+    # in its reports, so the key is hidden from here on.
+    opts = Secret.hide_opts(opts)
     default = super(opts)
     Map.put(default, :shutdown, Keyword.get(opts, :shutdown, Queue.default_shutdown()))
   end

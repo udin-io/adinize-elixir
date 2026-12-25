@@ -4,7 +4,7 @@ defmodule Adinize.Client do
   # `{:ok, answer}` or `{:error, %Adinize.Error{}}`. Nothing here
   # logs or stores the secret key.
 
-  alias Adinize.Error
+  alias Adinize.{Error, Secret}
 
   @default_base_url "https://adinize.ai"
   @default_receive_timeout 15_000
@@ -239,8 +239,12 @@ defmodule Adinize.Client do
     end
   end
 
-  defp config(opts, key, default),
-    do: Keyword.get_lazy(opts, key, fn -> Application.get_env(:adinize, key, default) end)
+  # The batcher hides its key and req_options; this is where they are read.
+  defp config(opts, key, default) do
+    opts
+    |> Keyword.get_lazy(key, fn -> Application.get_env(:adinize, key, default) end)
+    |> Secret.reveal()
+  end
 
   defp invalid(message), do: error(nil, "INVALID_OPTION", message)
 
