@@ -83,7 +83,7 @@ Adinize.track("Purchase",
     os: :ios,
     os_version: "17.4",
     advertiser_tracking_enabled: true,
-    bundle_id: "com.bokra.app",
+    bundle_id: "com.example.app",
     app_version: "3.2.0",
     app_store_id: "6443210987"
   ],
