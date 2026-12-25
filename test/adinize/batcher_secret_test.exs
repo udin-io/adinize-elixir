@@ -146,6 +146,42 @@ defmodule Adinize.BatcherSecretTest do
     refute log =~ key
   end
 
+  test "a call that dies with the queue does not print the event's options" do
+    name = :secret_message
+    key = secret()
+    start_batcher!(name, [])
+    pid = queue(name)
+
+    # A suspended queue leaves the call unanswered, as a busy one does. The
+    # exit reason of that call, which OTP prints, carries the whole message.
+    :ok = :sys.suspend(pid)
+
+    caller =
+      Task.async(fn ->
+        catch_exit(
+          Adinize.Batcher.enqueue(name, "Lead",
+            secret_key: key,
+            user: [email: "jane@example.com"]
+          )
+        )
+      end)
+
+    wait_for_message(pid)
+    Process.exit(pid, :kill)
+    reason = Task.await(caller)
+
+    assert printed(reason) =~ "enqueue"
+    refute printed(reason) =~ key
+    refute printed(reason) =~ "jane@example.com"
+  end
+
+  defp wait_for_message(pid) do
+    case Process.info(pid, :message_queue_len) do
+      {:message_queue_len, 0} -> wait_for_message(pid)
+      _ -> :ok
+    end
+  end
+
   test "a flush still authenticates with the key, on a tick and on stop" do
     name = :secret_flush
     key = secret()

@@ -10,7 +10,7 @@ defmodule Adinize.Batcher.Queue do
   use GenServer
   require Logger
 
-  alias Adinize.{Batcher, Client, Error, Event, Result, Retry, Telemetry}
+  alias Adinize.{Batcher, Client, Error, Event, Result, Retry, Secret, Telemetry}
 
   @default_flush_interval 1_000
   @default_max_batch 100
@@ -58,7 +58,7 @@ defmodule Adinize.Batcher.Queue do
 
   @impl true
   def handle_call({:enqueue, event_name, opts}, _from, state) do
-    case Event.build(event_name, opts, state.default_country) do
+    case Event.build(event_name, Secret.reveal(opts), state.default_country) do
       {:ok, body} ->
         if state.queue_size >= state.max_queue do
           Telemetry.dropped(body, event_name, :queue_full)

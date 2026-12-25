@@ -65,8 +65,13 @@ defmodule Adinize.Batcher do
           :ok | {:error, :batcher_not_started | :queue_full | Adinize.Error.t()}
   def enqueue(name \\ __MODULE__, event_name, opts) do
     case Process.whereis(queue_name(name)) do
-      nil -> {:error, :batcher_not_started}
-      pid -> GenServer.call(pid, {:enqueue, event_name, opts})
+      nil ->
+        {:error, :batcher_not_started}
+
+      pid ->
+        # A call that times out or dies prints its message, and `opts` holds
+        # raw personal fields, or the key passed here by mistake.
+        GenServer.call(pid, {:enqueue, event_name, Secret.hide(opts)})
     end
   end
 end
