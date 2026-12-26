@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.1 (2026-12-26)
+
+- `Adinize.Batcher` no longer prints the secret key when its state is
+  printed, when it crashes, or when its supervisor reports it. `base_url` and
+  `req_options`, proxy credentials included, are hidden the same way. A call
+  to the batcher that dies no longer prints the event's options. Req's own
+  pool processes still keep `connect_options` readable.
+- `Adinize.Batcher` options that are not a keyword list now raise
+  `ArgumentError`, without printing them.
+- The docs use an example app name.
+- `spec/server-events-v1.yaml` matches the server's contract. It documents
+  `consent.answered_at`, which this SDK does not send yet.
+
 ## 0.4.0 (2026-12-12)
 
 - `Adinize.erase/2` removes 1 to 100 people from every audience of the

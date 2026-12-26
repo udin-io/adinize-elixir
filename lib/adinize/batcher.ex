@@ -20,13 +20,18 @@ defmodule Adinize.Batcher do
   use Supervisor
 
   alias Adinize.Batcher.Queue
+  alias Adinize.Secret
 
   def start_link(opts \\ []) do
+    opts = Secret.hide_opts(opts)
     name = Keyword.get(opts, :name, __MODULE__)
     Supervisor.start_link(__MODULE__, opts, name: supervisor_name(name))
   end
 
   def child_spec(opts) do
+    # The host's supervisor keeps these as start arguments and prints them
+    # in its reports, so the key is hidden from here on.
+    opts = Secret.hide_opts(opts)
     default = super(opts)
     Map.put(default, :shutdown, Keyword.get(opts, :shutdown, Queue.default_shutdown()))
   end
@@ -60,8 +65,13 @@ defmodule Adinize.Batcher do
           :ok | {:error, :batcher_not_started | :queue_full | Adinize.Error.t()}
   def enqueue(name \\ __MODULE__, event_name, opts) do
     case Process.whereis(queue_name(name)) do
-      nil -> {:error, :batcher_not_started}
-      pid -> GenServer.call(pid, {:enqueue, event_name, opts})
+      nil ->
+        {:error, :batcher_not_started}
+
+      pid ->
+        # A call that times out or dies prints its message, and `opts` holds
+        # raw personal fields, or the key passed here by mistake.
+        GenServer.call(pid, {:enqueue, event_name, Secret.hide(opts)})
     end
   end
 end

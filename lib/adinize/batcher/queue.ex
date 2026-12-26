@@ -10,7 +10,7 @@ defmodule Adinize.Batcher.Queue do
   use GenServer
   require Logger
 
-  alias Adinize.{Batcher, Client, Error, Event, Result, Retry, Telemetry}
+  alias Adinize.{Batcher, Client, Error, Event, Result, Retry, Secret, Telemetry}
 
   @default_flush_interval 1_000
   @default_max_batch 100
@@ -58,7 +58,7 @@ defmodule Adinize.Batcher.Queue do
 
   @impl true
   def handle_call({:enqueue, event_name, opts}, _from, state) do
-    case Event.build(event_name, opts, state.default_country) do
+    case Event.build(event_name, Secret.reveal(opts), state.default_country) do
       {:ok, body} ->
         if state.queue_size >= state.max_queue do
           Telemetry.dropped(body, event_name, :queue_full)
@@ -181,8 +181,8 @@ defmodule Adinize.Batcher.Queue do
   # OTP logs a crashed Task's exit reason automatically, in full, via its
   # own crash report — independent of anything Logger.error/warning here
   # does. That reason can embed whatever the crashing call's own
-  # arguments were (a MatchError's failing term, for one), and this
-  # closure captures state.client_opts (the secret key). Catching every
+  # arguments were (a MatchError's failing term, for one), and those
+  # include the queued event bodies. Catching every
   # reachable exception here, before it ever reaches Task.Supervised,
   # means OTP never generates that report — only an untrappable kill
   # still reaches handle_info({:DOWN, ...}), and a kill reason is always
@@ -248,7 +248,7 @@ defmodule Adinize.Batcher.Queue do
   end
 
   # A Task's :DOWN reason can be any term, including one that embeds the
-  # flush closure's own arguments (bodies, client_opts — the secret key).
+  # flush closure's own arguments, the queued event bodies among them.
   # Never inspect it whole; keep only a shape safe to log, the same way
   # Client.handle/1 already strips a raised exception to its module name.
   defp sanitize_reason(reason) when is_atom(reason), do: reason

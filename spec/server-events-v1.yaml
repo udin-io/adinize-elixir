@@ -66,13 +66,13 @@ paths:
                         os: ios
                         os_version: "17.4"
                         advertiser_tracking_enabled: true
-                        bundle_id: com.bokra.app
+                        bundle_id: com.example.app
                         app_version: 3.2.0
                       user_data:
                         email_hash: 259b65833bbadfd58ee66dde290489a6e51518339de4886d2331027751f0913a
                         madid: 6D92078A-8246-4BA4-AE5B-76104861E7DC
                         anon_id: inst_9f2
-                        gbraid: 0AAAAAoA-bokra-example
+                        gbraid: 0AAAAAoA-example
                       event_data:
                         value: 500
                         currency: EGP
@@ -280,6 +280,12 @@ components:
           description: The value of the _mb_vid cookie the browser pixel sets. It joins the event to the ad click.
         page_url:
           type: string
+          description: |
+            The page's address. adinize keeps the page and the ad tracking
+            names after "?" (`utm_*`, `fbclid`, `ttclid`, `gclid` and the like),
+            with the page names listed on the pixel, and removes the rest before it stores or sends the address. An
+            email, a long number or a long code in the page becomes "…". An
+            address over 8 KB keeps only its site.
         user_data:
           $ref: "#/components/schemas/UserData"
         action_source:
@@ -347,7 +353,7 @@ components:
           minLength: 1
           maxLength: 128
           description: The app's bundle id (iOS) or package name (Android).
-          example: com.bokra.app
+          example: com.example.app
         app_version:
           type: string
           minLength: 1
@@ -477,13 +483,32 @@ components:
             event carries no `gclid` or `gbraid`.
         consent:
           type: object
+          description: |
+            What this person allowed. On a pixel that asks visitors before it
+            tracks them, a sale goes to an ad platform only when `marketing` is
+            true here, or when the same person's last answer on this pixel said
+            so. Adinize finds that answer by `visitor_id`, `external_id` or
+            `anon_id`, never by an email or a phone. A sale with no answer
+            stays in your reports and goes to no platform. Adinize keeps each
+            answer you send here, with its time.
           properties:
             analytics:
               type: boolean
+              description: The person lets you measure visits.
             marketing:
               type: boolean
+              description: The person agrees to ads.
             functional:
               type: boolean
+            answered_at:
+              type: string
+              format: date-time
+              description: |
+                When the person answered. Send it when your answer is newer
+                than what they chose on the site: without it, a yes here never
+                replaces a no given in the browser. Send it too when you asked
+                a person again after you connected another ad platform: without
+                it, the same yes again changes nothing.
     DeviceId:
       type: string
       minLength: 1

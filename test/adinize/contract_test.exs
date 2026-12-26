@@ -127,7 +127,7 @@ defmodule Adinize.ContractTest do
           advertiser_tracking_enabled: true,
           application_tracking_enabled: true,
           att_status: :authorized,
-          bundle_id: "com.bokra.app",
+          bundle_id: "com.example.app",
           app_version: "3.2.0",
           app_store_id: "6443210987",
           device_model: "iPhone15,2",
