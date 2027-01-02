@@ -17,6 +17,7 @@ defmodule Adinize.Batcher.Queue do
   @default_max_queue 10_000
   @default_shutdown 5_000
   @hard_max_batch 100
+  @report_margin_ms 500
   @answer_margin_ms 1_000
 
   def default_shutdown, do: @default_shutdown
@@ -302,7 +303,11 @@ defmodule Adinize.Batcher.Queue do
   # before the deadline is dropped with telemetry, and returns the total
   # count dropped (never which events) for the caller to log once.
   defp drain(state) do
-    deadline = System.monotonic_time(:millisecond) + state.shutdown
+    # The host's :shutdown timer started before this one, so end early enough
+    # to report what is dropped before it kills us.
+    deadline =
+      System.monotonic_time(:millisecond) + state.shutdown -
+        min(@report_margin_ms, div(state.shutdown, 5))
 
     # A wait must end early enough to leave the resend time for its answer.
     stop_by = deadline - min(@answer_margin_ms, div(state.shutdown, 2))

@@ -43,7 +43,10 @@ defmodule Adinize.Batcher do
 
     children = [
       {Task.Supervisor, name: task_supervisor_name(name)},
-      {Queue, Keyword.put(opts, :name, name)}
+      # The queue ends its own stop within :shutdown. A worker's default 5 s
+      # would kill it first under a longer :shutdown, and lose its events with
+      # no report.
+      Supervisor.child_spec({Queue, Keyword.put(opts, :name, name)}, shutdown: :infinity)
     ]
 
     Supervisor.init(children, strategy: :one_for_one)

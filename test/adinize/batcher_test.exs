@@ -350,4 +350,29 @@ defmodule Adinize.BatcherTest do
 
     refute log =~ "Adinize.Batcher shutdown dropped"
   end
+
+  @tag :capture_log
+  test "a :shutdown above 5 s still reports what it drops" do
+    name = :"batcher_#{__ENV__.line}"
+    ref = :telemetry_test.attach_event_handlers(self(), [[:adinize, :event, :dropped]])
+    start_batcher!(name, shutdown: 6_000)
+    test = self()
+
+    Req.Test.stub(name, fn conn ->
+      send(test, :hit)
+      Process.sleep(:infinity)
+      conn
+    end)
+
+    assert :ok = Adinize.Batcher.enqueue(name, "Lead", event_id: "hung")
+    assert_receive :hit, 1_000
+    {us, :ok} = :timer.tc(fn -> stop_supervised!(name) end)
+
+    # It ends before the host's timer, which would kill it mid-report.
+    assert div(us, 1_000) < 5_900
+
+    # Already there: the report must not come after the host's timer.
+    assert_received {[:adinize, :event, :dropped], ^ref, _,
+                     %{event_id: "hung", reason: :shutdown_timeout}}
+  end
 end
