@@ -5,7 +5,7 @@ defmodule Adinize.Error do
 
   `status` is the HTTP status, or `nil` when no response arrived. `code` is
   the server's error code (`INVALID_REQUEST`, `INVALID_KEY`,
-  `PIXEL_INACTIVE`, `RATE_LIMITED`) or one of the SDK's own:
+  `PIXEL_INACTIVE`, `RATE_LIMITED`, `UNAVAILABLE`) or one of the SDK's own:
 
   | code | when |
   |---|---|
@@ -23,8 +23,9 @@ defmodule Adinize.Error do
   code of its own. Each entry names a field, such as `people[0].email_hash`, with its code and
   message, and never echoes the value.
 
-  `retry_after` is set on a 429: wait that many seconds, then send the same
-  events again. The struct never holds the secret key, the request or the
+  `retry_after` is set on a 429 (`RATE_LIMITED`) and on a 503
+  (`UNAVAILABLE`) when the server asks for a wait: wait that many seconds,
+  then send the same events again. The struct never holds the secret key, the request or the
   response.
   """
 

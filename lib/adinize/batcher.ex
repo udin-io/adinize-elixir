@@ -11,7 +11,8 @@ defmodule Adinize.Batcher do
   Options: `:name` (default `Adinize.Batcher`), `:flush_interval` (ms,
   default 1,000), `:max_batch` (1 to 100, default 100), `:max_queue`
   (default 10,000 — past this, `track_async/2` returns
-  `{:error, :queue_full}` and `[:adinize, :event, :dropped]` fires),
+  `{:error, :queue_full}` and `[:adinize, :event, :dropped]` fires; events
+  waiting to be sent again count toward it),
   `:shutdown` (ms, default 5,000 — how long a stop gets to flush what is
   held), plus `:secret_key`, `:base_url`, `:receive_timeout`,
   `:req_options`, `:default_country`.

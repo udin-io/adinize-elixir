@@ -24,10 +24,12 @@ defmodule Adinize do
   @erase_keys [:retry | @batch_keys]
 
   @doc """
-  Same as `track/2`, plus `retry: true` (default `false`): on a 429 it
-  waits `Retry-After`; on a 5xx, a timeout or a transport error it backs
-  off with jitter; either way it sends the same `event_id` again, up to 5
-  attempts total. A 400, 401 or other non-retryable error returns on the
+  Same as `track/2`, plus `retry: true` (default `false`): on a 429 or a
+  503 it waits `Retry-After`; on a 503 without one, any other 5xx, a timeout
+  or a transport error it backs off with jitter; either way it sends the same
+  `event_id` again, up to 5 attempts total. A `Retry-After` over 60 seconds
+  is not waited: the error comes back at once. The call takes as long as the
+  server asks, so four waits of 60 seconds are over 4 minutes. A 400, 401 or other non-retryable error returns on the
   first attempt, same as `retry: false`.
   """
   @spec track(String.t(), keyword()) :: {:ok, Result.t()} | {:error, Error.t()}

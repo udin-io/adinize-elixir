@@ -17,6 +17,7 @@ defmodule Adinize.Batcher.Queue do
   @default_max_queue 10_000
   @default_shutdown 5_000
   @hard_max_batch 100
+  @answer_margin_ms 1_000
 
   def default_shutdown, do: @default_shutdown
 
@@ -45,6 +46,8 @@ defmodule Adinize.Batcher.Queue do
         default_country: default_country,
         client_opts: Keyword.take(opts, Client.client_keys()),
         in_flight: %{},
+        # Task pid => event count, for each chunk waiting to be sent again.
+        held: %{},
         timer_ref: nil
       }
 
@@ -60,7 +63,7 @@ defmodule Adinize.Batcher.Queue do
   def handle_call({:enqueue, event_name, opts}, _from, state) do
     case Event.build(event_name, Secret.reveal(opts), state.default_country) do
       {:ok, body} ->
-        if state.queue_size >= state.max_queue do
+        if state.queue_size + Enum.sum(Map.values(state.held)) >= state.max_queue do
           Telemetry.dropped(body, event_name, :queue_full)
           {:reply, {:error, :queue_full}, state}
         else
@@ -86,21 +89,28 @@ defmodule Adinize.Batcher.Queue do
 
   def handle_info({ref, result}, state) when is_map_key(state.in_flight, ref) do
     Process.demonitor(ref, [:flush])
-    {{_task, chunk}, in_flight} = Map.pop(state.in_flight, ref)
-    handle_chunk_result(result, chunk, %{state | in_flight: in_flight})
+    {chunk, state} = pop_in_flight(state, ref)
+    handle_chunk_result(result, chunk, state)
   end
 
   def handle_info({:DOWN, ref, :process, _pid, reason}, state)
       when is_map_key(state.in_flight, ref) do
-    {{_task, chunk}, in_flight} = Map.pop(state.in_flight, ref)
+    {chunk, state} = pop_in_flight(state, ref)
     safe_reason = sanitize_reason(reason)
     Logger.error("Adinize.Batcher flush crashed: #{safe_reason}")
 
     handle_chunk_result(
       {:error, %Error{code: "CRASHED", message: "the send crashed: #{safe_reason}"}},
       chunk,
-      %{state | in_flight: in_flight}
+      state
     )
+  end
+
+  def handle_info({:holding, pid}, state) do
+    case Enum.find(state.in_flight, fn {_ref, {task, _chunk}} -> task.pid == pid end) do
+      {_ref, {_task, chunk}} -> {:noreply, put_in(state.held[pid], length(chunk))}
+      nil -> {:noreply, state}
+    end
   end
 
   def handle_info(_other, state), do: {:noreply, state}
@@ -117,6 +127,11 @@ defmodule Adinize.Batcher.Queue do
         Logger.warning("Adinize.Batcher shutdown dropped #{dropped} event(s)")
         :ok
     end
+  end
+
+  defp pop_in_flight(state, ref) do
+    {{task, chunk}, in_flight} = Map.pop(state.in_flight, ref)
+    {chunk, %{state | in_flight: in_flight, held: Map.delete(state.held, task.pid)}}
   end
 
   # --- flushing -----------------------------------------------------------
@@ -161,17 +176,39 @@ defmodule Adinize.Batcher.Queue do
   defp start_task(chunk, state) do
     bodies = Enum.map(chunk, fn {_name, body} -> body end)
     client_opts = state.client_opts
+    queue = self()
 
     task =
       Task.Supervisor.async_nolink(Batcher.task_supervisor_name(state.name), fn ->
-        safe_flush(fn -> send_with_retry(bodies, client_opts) end)
+        safe_flush(fn -> send_with_retry(bodies, client_opts, queue) end)
       end)
 
     %{state | in_flight: Map.put(state.in_flight, task.ref, {task, chunk})}
   end
 
-  defp send_with_retry(bodies, client_opts) do
-    Retry.run(fn -> Client.post_events(bodies, client_opts) end)
+  defp send_with_retry(bodies, client_opts, queue) do
+    Retry.run(fn -> Client.post_events(bodies, client_opts) end, sleep: &pause(queue, &1))
+  end
+
+  # Runs in the send's task, in place of a plain sleep. A stop arrives as a
+  # `{:stop_by, deadline}` message, also mid-request, and stays in the mailbox
+  # until a wait reads it.
+  defp pause(queue, ms) do
+    send(queue, {:holding, self()})
+    wake_at = System.monotonic_time(:millisecond) + ms
+
+    receive do
+      # The wait would outlast the stop, so the chunk gets its last attempt.
+      {:stop_by, deadline} when wake_at > deadline ->
+        :last
+
+      {:stop_by, _deadline} = stop ->
+        Process.sleep(max(wake_at - System.monotonic_time(:millisecond), 0))
+        send(self(), stop)
+        :ok
+    after
+      ms -> :ok
+    end
   end
 
   defp send_once(bodies, client_opts) do
@@ -259,11 +296,18 @@ defmodule Adinize.Batcher.Queue do
   # --- shutdown -------------------------------------------------------------
 
   # Best effort: one attempt per remaining chunk, no retries — retrying
-  # would blow the shutdown budget. Whatever cannot be sent (or answered)
+  # would blow the shutdown budget. A chunk already being retried keeps the
+  # waits that end in time, and gets one last attempt in place of one that
+  # would not. Whatever cannot be sent (or answered)
   # before the deadline is dropped with telemetry, and returns the total
   # count dropped (never which events) for the caller to log once.
   defp drain(state) do
     deadline = System.monotonic_time(:millisecond) + state.shutdown
+
+    # A wait must end early enough to leave the resend time for its answer.
+    stop_by = deadline - min(@answer_margin_ms, div(state.shutdown, 2))
+
+    for {_ref, {task, _chunk}} <- state.in_flight, do: send(task.pid, {:stop_by, stop_by})
 
     state
     |> flush_remaining_queue()
