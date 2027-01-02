@@ -120,6 +120,18 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "503":
+          description: |
+            UNAVAILABLE. adinize can't check the key now and stored nothing.
+            Wait for Retry-After seconds, then send the same request again.
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /api/server/v1/erasures:
     post:
       operationId: erasePeople
@@ -183,6 +195,18 @@ paths:
                       $ref: "#/components/schemas/ErasureError"
         "429":
           description: RATE_LIMITED, as for events. Wait for Retry-After seconds.
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: |
+            UNAVAILABLE. adinize can't check the key now and stored nothing.
+            Wait for Retry-After seconds, then send the same request again.
           headers:
             Retry-After:
               schema:
@@ -618,7 +642,7 @@ components:
           properties:
             code:
               type: string
-              enum: [INVALID_REQUEST, INVALID_KEY, PIXEL_INACTIVE, RATE_LIMITED]
+              enum: [INVALID_REQUEST, INVALID_KEY, PIXEL_INACTIVE, RATE_LIMITED, UNAVAILABLE]
             message:
               type: string
             retry_after:
