@@ -179,8 +179,8 @@ Adinize.erase([[email: "jane@example.com", phone: "0100 123 4567"]])
   whether or not it knew the person, so sending again is safe. Stored
   events stay until they expire after 90 days, and a later event adds the
   person back.
-- Each person counts as one event against your pixel's rate limit. A 429
-  comes back with `retry_after`; pass `retry: true` to wait it out, as for
+- Each person counts as one event against your pixel's rate limit. A 429 or a 503 comes
+  back with `retry_after`; pass `retry: true` to wait it out, as for
   `track/2`.
 - A key of a paused or archived pixel still erases.
 
@@ -195,6 +195,7 @@ Every call returns a value and never raises.
 | `{:ok, %Adinize.Result{status: :rejected, errors: [...]}}` | the server refused this event, with reasons |
 | `{:error, %Adinize.Error{status: 401, code: "INVALID_KEY"}}` | the key is missing, unknown or revoked |
 | `{:error, %Adinize.Error{status: 429, retry_after: 12}}` | wait 12 seconds, then send the same events again |
+| `{:error, %Adinize.Error{status: 503, code: "UNAVAILABLE", retry_after: 10}}` | nothing was stored; wait 10 seconds, then send the same events again |
 | `{:error, %Adinize.Error{code: "INVALID_OPTION"}}` | a malformed option; nothing was sent |
 | `{:ok, 2}` from `erase/2` | the server took both people |
 | `{:error, %Adinize.Error{status: 422, code: "INVALID_REQUEST", errors: [...]}}` from `erase/2` | the server refused these fields; no value is echoed |
@@ -220,17 +221,24 @@ Adinize.track_async("Purchase",
 - Sends every `flush_interval` ms (default 1,000) or at `max_batch`
   events (default 100, capped at 100). Past `max_queue` (default 10,000)
   it drops the newest event and emits telemetry, rather than growing
-  memory without bound.
-- On a 429 it waits `Retry-After` (falling back to the same backoff as a
-  5xx when the server gives none). A `Retry-After` over 60 seconds is not
-  waited: the 429 comes back to you with its `retry_after`. On a 5xx, a
-  timeout or a transport error it backs off with jitter, up to 5 attempts total, the same
-  `event_id` each time — the server answers a retried event `:duplicate`,
-  never twice. A 400 or 401 is never retried.
+  memory without bound. Once a request fails and waits to be sent again, its
+  events count toward `max_queue` until they are sent or dropped. Events in
+  their first request do not count.
+- On a 429 or a 503 it waits `Retry-After` (falling back to the same backoff
+  as other 5xx answers when the server gives none). The wait is read from
+  adinize's own error answer, not from a gateway's error page. A `Retry-After` over 60
+  seconds is not waited: the events are dropped at once. On a 503 without one,
+  any other 5xx, a timeout or a transport error it backs off with jitter, up
+  to 5 attempts total, the same `event_id` each time — the server answers a
+  retried event `:duplicate`, never twice. A 400 or 401 is never retried.
 - On a supervised stop it flushes what it holds, best effort, within
-  `shutdown` ms (default 5,000).
+  `shutdown` ms (default 5,000). It gives up up to 500 ms earlier, so it can
+  report what it drops. A chunk waiting to be sent again keeps a wait that
+  ends at least 1 s before then (half of `shutdown`, when that is shorter),
+  and otherwise gets one last attempt at once.
 - `track/2` (sync) takes the same retry policy with `retry: true`
-  (default `false`).
+  (default `false`). The call takes as long as the server asks: four waits of
+  60 seconds are over 4 minutes.
 - Telemetry: `[:adinize, :request, :start | :stop | :exception]` around
   every event send, `[:adinize, :erasure, :start | :stop | :exception]`
   around every `erase/2` request, with `person_count`, `[:adinize, :event, :rejected]` for a rejected result, and

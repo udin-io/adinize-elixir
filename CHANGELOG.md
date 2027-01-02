@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.4.2 (2027-01-02)
+
+- A 503 with `Retry-After` is waited out like a 429, up to 60 seconds, under
+  `retry: true` and in the batcher, so events are no longer dropped after a
+  few seconds while the server asks for 10. A longer wait comes back at once.
+  A 503 without a wait retries as before.
+- A stop gives a chunk one last attempt at once when its wait would not end
+  in time, instead of killing it while it waits.
+- Events waiting to be sent again count toward `:max_queue`, so they do not
+  pile up during a long outage.
+- A stop now reports the events it drops, also with a `:shutdown` above
+  5,000 ms. For this it gives up up to 500 ms before `:shutdown`.
+- `spec/server-events-v1.yaml` matches the server's contract, which now
+  documents the 503 `UNAVAILABLE` answer.
+
 ## 0.4.1 (2026-12-26)
 
 - `Adinize.Batcher` no longer prints the secret key when its state is
